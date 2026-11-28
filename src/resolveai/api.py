@@ -4,6 +4,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from resolveai.assistant import ModelUnavailable, generate_reply
+from resolveai.policies import PolicyPassage, retrieve_policy
 from resolveai.store import ConversationStore
 
 app = FastAPI(title="ResolveAI", version="0.1.0")
@@ -20,6 +21,7 @@ class ChatResponse(BaseModel):
     conversation_id: str
     message: str
     status: str = "answered"
+    sources: list[dict[str, str]] = Field(default_factory=list)
 
 
 class ConversationResponse(BaseModel):
@@ -46,14 +48,29 @@ def chat(request: ChatRequest) -> ChatResponse:
 
     store.add_message(conversation_id, "user", request.message)
     history.append({"role": "user", "content": request.message})
+    passages: list[PolicyPassage] = retrieve_policy(request.message)
+    if not passages:
+        handoff = "I couldn’t find a supporting policy passage for that question. Please contact support."
+        store.add_message(conversation_id, "assistant", handoff)
+        return ChatResponse(
+            conversation_id=conversation_id,
+            message=handoff,
+            status="handoff",
+        )
     try:
-        answer = generate_reply(history)
+        answer = generate_reply(
+            history,
+            policy_evidence=[
+                {"citation": passage.citation, "text": passage.text} for passage in passages
+            ],
+        )
     except ModelUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     store.add_message(conversation_id, "assistant", answer)
     return ChatResponse(
         conversation_id=conversation_id,
         message=answer,
+        sources=[{"title": passage.title, "section": passage.section} for passage in passages],
     )
 
 
