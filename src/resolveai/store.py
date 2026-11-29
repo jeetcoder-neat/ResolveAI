@@ -28,6 +28,15 @@ class ConversationStore:
                     content TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE TABLE IF NOT EXISTS support_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    conversation_id TEXT NOT NULL,
+                    customer_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'open',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
                 """
             )
 
@@ -68,3 +77,31 @@ class ConversationStore:
                 (conversation_id,),
             ).fetchall()
             return [{"role": row["role"], "content": row["content"]} for row in rows]
+
+    def create_support_item(self, conversation_id: str, customer_id: str, kind: str, summary: str) -> str:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "INSERT INTO support_items (conversation_id, customer_id, kind, summary) VALUES (?, ?, ?, ?)",
+                (conversation_id, customer_id, kind, summary),
+            )
+            return str(cursor.lastrowid)
+
+    def list_support_items(self) -> list[dict[str, str]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id, conversation_id, customer_id, kind, summary, status, created_at "
+                "FROM support_items ORDER BY id"
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def resolve_support_item(self, item_id: str, status: str) -> dict[str, str] | None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE support_items SET status = ? WHERE id = ? AND status = 'open'",
+                (status, item_id),
+            )
+            row = connection.execute(
+                "SELECT id, conversation_id, customer_id, kind, summary, status, created_at "
+                "FROM support_items WHERE id = ?", (item_id,)
+            ).fetchone()
+            return dict(row) if row else None

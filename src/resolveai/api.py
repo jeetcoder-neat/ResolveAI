@@ -33,6 +33,10 @@ class ConversationResponse(BaseModel):
     messages: list[dict[str, str]]
 
 
+class SupportItemDecision(BaseModel):
+    decision: str = Field(pattern="^(approve|reject)$")
+
+
 @app.get("/health", tags=["system"])
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "resolveai"}
@@ -54,6 +58,23 @@ def chat(request: ChatRequest) -> ChatResponse:
     history.append({"role": "user", "content": request.message})
 
     order_id_match = re.search(r"\bord_[a-z0-9_]+\b", request.message, re.IGNORECASE)
+    action_intent = re.search(r"\b(refund|cancel|return request)\b", request.message, re.I)
+    if action_intent:
+        item_id = store.create_support_item(
+            conversation_id,
+            request.customer_id,
+            "action",
+            f"Customer requested: {request.message}",
+        )
+        answer = f"I’ve sent this request to a support operator for approval (request {item_id})."
+        store.add_message(conversation_id, "assistant", answer)
+        return ChatResponse(
+            conversation_id=conversation_id,
+            message=answer,
+            status="pending_approval",
+            tool_events=["approval_requested"],
+        )
+
     order_intent = bool(
         order_id_match
         or re.search(r"\b(order|tracking|shipment|delivery|package)\b", request.message, re.I)
@@ -83,12 +104,16 @@ def chat(request: ChatRequest) -> ChatResponse:
 
     passages: list[PolicyPassage] = retrieve_policy(request.message)
     if not passages:
-        handoff = "I couldn’t find a supporting policy passage for that question. Please contact support."
+        item_id = store.create_support_item(
+            conversation_id, request.customer_id, "escalation", request.message
+        )
+        handoff = f"I couldn’t find a supporting policy passage. I’ve sent this to support (request {item_id})."
         store.add_message(conversation_id, "assistant", handoff)
         return ChatResponse(
             conversation_id=conversation_id,
             message=handoff,
             status="handoff",
+            tool_events=["support_escalation_created"],
         )
     try:
         answer = generate_reply(
@@ -114,3 +139,26 @@ def get_conversation(conversation_id: str, customer_id: str) -> ConversationResp
     if messages is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return ConversationResponse(conversation_id=conversation_id, messages=messages)
+
+
+@app.get("/api/v1/operator/queue", tags=["operator"])
+def operator_queue() -> dict[str, list[dict[str, str]]]:
+    """Demo operator queue. Production authentication and roles are out of scope."""
+    return {"items": store.list_support_items()}
+
+
+@app.post("/api/v1/operator/queue/{item_id}/decision", tags=["operator"])
+def decide_support_item(item_id: str, request: SupportItemDecision) -> dict[str, object]:
+    """Approve or reject a simulated support action; approval only marks it executed."""
+    matching = next((item for item in store.list_support_items() if item["id"] == item_id), None)
+    if matching is None:
+        raise HTTPException(status_code=404, detail="Queue item not found")
+    if request.decision == "approve" and matching["kind"] != "action":
+        raise HTTPException(status_code=400, detail="Escalations cannot execute actions")
+    status = "executed" if request.decision == "approve" else "rejected"
+    item = store.resolve_support_item(item_id, status)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Queue item not found")
+    if item["status"] != status:
+        raise HTTPException(status_code=409, detail="Queue item is already resolved")
+    return {"item": item}
