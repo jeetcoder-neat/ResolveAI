@@ -1,8 +1,13 @@
 """HTTP API entry point for the ResolveAI demo."""
 
 import re
+import logging
+import time
+from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
+from fastapi import Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from resolveai.assistant import ModelUnavailable, generate_reply
@@ -12,6 +17,25 @@ from resolveai.store import ConversationStore
 
 app = FastAPI(title="ResolveAI", version="0.1.0")
 store = ConversationStore()
+logger = logging.getLogger("resolveai.requests")
+
+
+@app.middleware("http")
+async def request_trace(request: Request, call_next) -> Response:
+    trace_id = uuid4().hex[:12]
+    started = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    response.headers["X-Request-ID"] = trace_id
+    logger.info(
+        "request_complete trace_id=%s method=%s path=%s status=%s elapsed_ms=%.1f",
+        trace_id,
+        request.method,
+        request.url.path,
+        response.status_code,
+        elapsed_ms,
+    )
+    return response
 
 
 class ChatRequest(BaseModel):

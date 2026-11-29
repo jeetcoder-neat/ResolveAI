@@ -21,6 +21,8 @@ This demo identity is only an ownership partition for local learning; it is not 
 
 M3 adds a read-only simulated order lookup. Try `Where is my order ord_demo_1001?` with `customer_id` set to `cus_demo_001`; the response includes a `tool_events` entry. `ord_demo_1002` belongs to `cus_demo_002`, so looking it up as `cus_demo_001` returns no order. This customer ID remains a demo selector, not real authentication. The API key must remain in your shell environment and must not be committed. The assistant has no business actions.
 
+M4 routes refund/cancellation/return requests to a human approval queue and unsupported policy questions to an escalation queue. The demo operator endpoints are unauthenticated; approval only changes the simulated queue item state. M5 adds request IDs and content-free request logs. Follow [DEMO.md](DEMO.md) for the walkthrough and manual evaluation scenarios.
+
 ## Structure
 
 - `src/resolveai/api.py`: FastAPI application and HTTP routes
@@ -35,4 +37,4 @@ M3 adds a read-only simulated order lookup. Try `Where is my order ord_demo_1001
 
 ## Scope
 
-M1 and M2 implement local conversation persistence, a single model call, and simple policy retrieval. The demo does not implement real authentication or business actions. Follow the PRD before adding those: enforce ownership and operator roles server-side, require operator approval for consequential actions, and make mutations idempotent.
+This is a local learning demo, not production software. It does not implement real authentication, authenticated operator roles, or real business actions. Do not expose it publicly or use real customer data.
